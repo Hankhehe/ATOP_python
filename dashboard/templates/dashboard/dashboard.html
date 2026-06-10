@@ -1,0 +1,620 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ATOPData 系統監控儀表板</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{% static 'dashboard/css/style.css' %}">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+        <div class="logo-container">
+            <div class="logo-icon">
+                <i class="fa-solid fa-chart-line"></i>
+            </div>
+            <div class="logo-text">ATOP Analyzer</div>
+        </div>
+        
+        <!-- Files Section -->
+        <div class="sidebar-title-container">
+            <h2 class="sidebar-title">監控檔案清單</h2>
+        </div>
+        <div class="sidebar-section">
+            <ul class="file-list">
+                {% for f in files %}
+                    <li class="file-item-container {% if selected_file.filename == f.filename %}active{% endif %}" style="display: flex; gap: 6px; align-items: center;">
+                        <a href="?file={{ f.filename }}" style="flex-grow: 1; min-width: 0; display: block; padding: 10px 12px; background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 10px; color: var(--text-primary); text-decoration: none; font-size: 13px; transition: all 0.2s ease;">
+                            <div style="font-weight: 600; margin-bottom: 2px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">
+                                <i class="fa-solid fa-desktop" style="margin-right: 6px; opacity: 0.8;"></i>
+                                {{ f.device }}
+                            </div>
+                            <div class="file-info">
+                                <span><i class="fa-regular fa-calendar" style="margin-right: 2px;"></i> {{ f.date }}</span>
+                                <span>{{ f.size_mb }} MB</span>
+                            </div>
+                        </a>
+                        <form action="{% url 'dashboard:delete_log' %}" method="post" style="flex-shrink: 0;" onsubmit="return confirm('確定要永久刪除日誌檔案 {{ f.filename }}？');">
+                            {% csrf_token %}
+                            <input type="hidden" name="filename" value="{{ f.filename }}">
+                            <button type="submit" class="action-btn delete" style="width: 28px; height: 44px; border-radius: 8px;" title="刪除此日誌">
+                                <i class="fa-regular fa-trash-can"></i>
+                            </button>
+                        </form>
+                    </li>
+                {% empty %}
+                    <li style="color: var(--text-muted); font-size: 12px; text-align: center; padding: 16px; border: 1px dashed var(--panel-border); border-radius: 8px;">
+                        無可用資料檔案
+                    </li>
+                {% endfor %}
+            </ul>
+        </div>
+
+        <!-- Debian Servers Section -->
+        <div class="sidebar-title-container">
+            <h2 class="sidebar-title">Debian 設備清單</h2>
+            <button class="btn-add-server" onclick="openAddServerModal()" title="新增設備"><i class="fa-solid fa-plus"></i></button>
+        </div>
+        <div class="sidebar-section">
+            <ul class="server-list">
+                {% for server in servers %}
+                    <li class="server-item">
+                        <div class="server-details">
+                            <span style="font-weight: 600; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 130px;">
+                                {{ server.alias|default:server.ip }}
+                            </span>
+                            <span style="font-size: 10px; color: var(--text-muted);">{{ server.ip }}:{{ server.port }}</span>
+                        </div>
+                        <div class="server-actions">
+                            <button class="action-btn fetch" onclick="openFetchModal('{{ server.id }}', '{{ server.alias|default:server.ip }}')" title="遠端抓取 atop">
+                                <i class="fa-solid fa-cloud-arrow-down"></i>
+                            </button>
+                            <button class="action-btn edit" onclick="openEditModal('{{ server.id }}', '{{ server.ip }}', '{{ server.port }}', '{{ server.username }}', '{{ server.password }}', '{{ server.alias }}')" title="編輯設備設定">
+                                <i class="fa-solid fa-pen"></i>
+                            </button>
+                            <form action="{% url 'dashboard:delete_server' server.id %}" method="post" style="display:inline;" onsubmit="return confirm('確定要從清單中刪除此伺服器？');">
+                                {% csrf_token %}
+                                <button type="submit" class="action-btn delete" title="刪除設備">
+                                    <i class="fa-regular fa-trash-can"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </li>
+                {% empty %}
+                    <li style="color: var(--text-muted); font-size: 12px; text-align: center; padding: 16px; border: 1px dashed var(--panel-border); border-radius: 8px;">
+                        無已儲存的設備
+                    </li>
+                {% endfor %}
+            </ul>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Django Messages Alert -->
+        {% if messages %}
+            <div class="alert-container">
+                {% for message in messages %}
+                    <div class="alert alert-{{ message.tags }}">
+                        <span>
+                            {% if message.tags == 'success' %}<i class="fa-solid fa-circle-check" style="margin-right: 8px;"></i>
+                            {% elif message.tags == 'error' %}<i class="fa-solid fa-circle-exclamation" style="margin-right: 8px;"></i>
+                            {% else %}<i class="fa-solid fa-circle-info" style="margin-right: 8px;"></i>{% endif %}
+                            {{ message }}
+                        </span>
+                        <button class="alert-close" onclick="this.parentElement.remove();">&times;</button>
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+
+        {% if selected_file %}
+            <!-- Dashboard Header -->
+            <header class="dashboard-header">
+                <div class="header-title">
+                    <h1>系統效能儀表板</h1>
+                    <p>
+                        正在分析設備: <strong style="color: var(--secondary);">{{ selected_file.device }}</strong> 
+                        &nbsp;|&nbsp; 檔案日期: <strong style="color: var(--success);">{{ selected_file.date }}</strong>
+                    </p>
+                </div>
+                
+                <div class="snapshot-selector">
+                    <label for="snapshotSelect"><i class="fa-regular fa-clock"></i> 時間快照:</label>
+                    <select id="snapshotSelect" class="snapshot-select"></select>
+                </div>
+            </header>
+
+            <!-- Display Settings Control -->
+            <section class="display-settings-card">
+                <div class="settings-title">
+                    <i class="fa-solid fa-sliders"></i> 顯示區塊設定:
+                </div>
+                <div class="settings-toggles">
+                    <label class="toggle-control">
+                        <input type="checkbox" id="toggleCpu" checked>
+                        <span class="control-label">CPU (使用率與趨勢)</span>
+                    </label>
+                    <label class="toggle-control">
+                        <input type="checkbox" id="toggleMem" checked>
+                        <span class="control-label">記憶體 (使用量與分配)</span>
+                    </label>
+                    <label class="toggle-control">
+                        <input type="checkbox" id="toggleDisk" checked>
+                        <span class="control-label">磁碟 I/O (讀寫速率)</span>
+                    </label>
+                    <label class="toggle-control">
+                        <input type="checkbox" id="toggleNet" checked>
+                        <span class="control-label">網路流量 (吞吐量)</span>
+                    </label>
+                </div>
+            </section>
+
+            <!-- KPI Cards -->
+            <section class="kpi-container">
+                <!-- CPU KPI -->
+                <div class="kpi-card cpu">
+                    <div class="kpi-icon"><i class="fa-solid fa-microchip"></i></div>
+                    <div class="kpi-details">
+                        <span class="kpi-label">平均 CPU 使用率</span>
+                        <span class="kpi-value">{{ kpi_summary.avg_cpu }}%</span>
+                        <span class="kpi-sub">最高峰值: {{ kpi_summary.max_cpu }}%</span>
+                    </div>
+                </div>
+                
+                <!-- MEM KPI -->
+                <div class="kpi-card mem">
+                    <div class="kpi-icon"><i class="fa-solid fa-memory"></i></div>
+                    <div class="kpi-details">
+                        <span class="kpi-label">平均記憶體使用率</span>
+                        <span class="kpi-value">{{ kpi_summary.avg_mem }}%</span>
+                        <span class="kpi-sub">記憶體: {{ kpi_summary.max_mem_gb }} GB / {{ kpi_summary.total_mem_gb }} GB | SWAP: {{ kpi_summary.max_swap_used_gb }} GB / {{ kpi_summary.total_swap_gb }} GB</span>
+                    </div>
+                </div>
+                
+                <!-- DISK KPI -->
+                <div class="kpi-card disk">
+                    <div class="kpi-icon"><i class="fa-solid fa-hard-drive"></i></div>
+                    <div class="kpi-details">
+                        <span class="kpi-label">平均磁碟 I/O</span>
+                        <span class="kpi-value">
+                            <span style="color: var(--warning);">{{ kpi_summary.avg_disk_read }}</span> / 
+                            <span style="color: var(--danger);">{{ kpi_summary.avg_disk_write }}</span>
+                        </span>
+                        <span class="kpi-sub">讀取 / 寫入 (KB/s)</span>
+                    </div>
+                </div>
+                
+                <!-- NET KPI -->
+                <div class="kpi-card net">
+                    <div class="kpi-icon"><i class="fa-solid fa-network-wired"></i></div>
+                    <div class="kpi-details">
+                        <span class="kpi-label">平均網路流量</span>
+                        <span class="kpi-value">
+                            <span style="color: var(--success);">{{ kpi_summary.avg_net_rx }}</span> / 
+                            <span style="color: var(--primary);">{{ kpi_summary.avg_net_tx }}</span>
+                        </span>
+                        <span class="kpi-sub">接收 / 傳送 (KB/s)</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Timeline Slider -->
+            <section class="slider-card">
+                <div class="slider-header">
+                    <span>時間軸拉桿 (拖動或點擊圖表以更改時間快照)</span>
+                    <span style="font-size: 14px; font-weight: 700; color: var(--primary);">
+                        選定時間: <span id="selectedTime">-</span> 
+                        (CPU: <span id="selectedCpu">-</span>, 記憶體: <span id="selectedMem">-</span>, SWAP: <span id="selectedSwap">-</span>)
+                    </span>
+                </div>
+                <div class="slider-container">
+                    <i class="fa-solid fa-backward" style="opacity: 0.6; font-size: 12px;"></i>
+                    <input type="range" id="timeSlider" class="time-slider">
+                    <i class="fa-solid fa-forward" style="opacity: 0.6; font-size: 12px;"></i>
+                </div>
+            </section>
+
+            <!-- Charts Grid -->
+            <section class="charts-grid">
+                <!-- CPU Chart -->
+                <div class="chart-card cpu">
+                    <div class="chart-title">
+                        <span>CPU 使用率趨勢</span>
+                        <div class="chart-legend">
+                            <span style="color: #6366f1;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 使用者</span>
+                            <span style="color: #a855f7;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 系統</span>
+                            <span style="color: #ef4444;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 等待</span>
+                            <span style="color: #0ea5e9;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 總計</span>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="cpuChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Memory Chart -->
+                <div class="chart-card mem">
+                    <div class="chart-title">
+                        <span>記憶體分配趨勢</span>
+                        <div class="chart-legend">
+                            <span style="color: #0ea5e9;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 已使用</span>
+                            <span style="color: #10b981;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 快取(Cache)</span>
+                            <span style="color: #f59e0b;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 緩衝(Buffer/Slab)</span>
+                            <span style="color: #ec4899;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> SWAP 已使用</span>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="memChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Disk Chart -->
+                <div class="chart-card disk">
+                    <div class="chart-title">
+                        <span>磁碟 I/O 吞吐量</span>
+                        <div class="chart-legend">
+                            <span style="color: #f59e0b;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 讀取 (KB/s)</span>
+                            <span style="color: #ef4444;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 寫入 (KB/s)</span>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="diskChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Network Chart -->
+                <div class="chart-card net">
+                    <div class="chart-title">
+                        <span>網路吞吐量 (排除 lo)</span>
+                        <div class="chart-legend">
+                            <span style="color: #10b981;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 接收 RX (KB/s)</span>
+                            <span style="color: #6366f1;"><i class="fa-solid fa-circle" style="font-size: 8px;"></i> 傳送 TX (KB/s)</span>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="netChart"></canvas>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Processes Table -->
+            <section class="process-card">
+                <div class="process-header">
+                    <div class="process-title-group">
+                        <div class="process-title">進程 analysis 資源排行 (Process Explorer)</div>
+                        <p style="font-size: 12px; color: var(--text-secondary);">顯示當前時間快照資源使用前 50 名之進程。點擊表頭可對各欄位進行即時排序。</p>
+                    </div>
+                    <input type="text" id="processSearch" class="process-search" placeholder="搜尋 PID、名稱或指令...">
+                </div>
+                
+                <div class="table-wrapper">
+                    <table class="process-table">
+                        <thead>
+                            <tr>
+                                <th data-sort="pid">PID</th>
+                                <th data-sort="name">進程名稱 (Process)</th>
+                                <th data-sort="cpu_pct" class="sort-desc" style="color: var(--primary);">CPU %</th>
+                                <th data-sort="mem_rss_mb">記憶體 RSS</th>
+                                <th data-sort="swap_rss_mb">SWAP RSS</th>
+                                <th data-sort="disk_kb_s">磁碟 I/O</th>
+                                <th style="cursor: default;">啟動指令 (Command Line)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="processTableBody">
+                            <!-- Injected by JavaScript -->
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Data context serialized for JS -->
+            <script id="chart-data-raw" type="application/json">{{ chart_data_json|safe }}</script>
+            <script id="snapshots-raw" type="application/json">{{ snapshots_json|safe }}</script>
+
+            <!-- Custom JS -->
+            <script src="{% static 'dashboard/js/dashboard.js' %}"></script>
+        {% else %}
+            <!-- No Data Page -->
+            <div class="no-data-state">
+                <div class="no-data-icon"><i class="fa-solid fa-folder-open"></i></div>
+                <h2>未偵測到監控資料檔案</h2>
+                <p>請將 ATOPData 的 JSON 檔案放置於 <code>ATOPData/</code> 資料夾內，或者透過側邊欄新增 Debian 主機，開始抓取監控檔案。</p>
+            </div>
+        {% endif %}
+    </main>
+
+    <!-- Modals -->
+    <!-- 1. Add Server Modal (Supports Multi-Server) -->
+    <div id="addServerModal" class="modal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fa-solid fa-server" style="margin-right: 8px;"></i>新增 Debian 設備</h3>
+                <button class="modal-close" onclick="closeModal('addServerModal')">&times;</button>
+            </div>
+            
+            <form action="{% url 'dashboard:add_server' %}" method="post" style="display: flex; flex-direction: column; overflow: hidden; flex-grow: 1;">
+                {% csrf_token %}
+                
+                <!-- Scrollable Body for multiple server cards -->
+                <div class="modal-body-scroll" id="serverFormRows">
+                    <div class="server-form-card">
+                        <div class="server-card-header" style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 12px;">
+                            <span class="card-num" style="font-weight: 600; font-size: 13px; color: var(--secondary);">設備 #1</span>
+                            <button type="button" class="btn-remove-row" style="background: transparent; border: none; color: var(--danger); cursor: pointer; display: none;" onclick="removeServerRow(this)" title="移除此設備">
+                                <i class="fa-regular fa-trash-can"></i>
+                            </button>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label>IP 位址 *</label>
+                            <input type="text" name="ip" class="form-control" placeholder="例如: 192.168.21.179" required>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 3fr 1fr; gap: 12px; margin-bottom: 0px;">
+                            <div class="form-group">
+                                <label>SSH 帳號 *</label>
+                                <input type="text" name="username" class="form-control" placeholder="root" required>
+                            </div>
+                            <div class="form-group">
+                                <label>SSH 埠號</label>
+                                <input type="number" name="port" class="form-control" value="22" required>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>SSH 密碼 *</label>
+                            <input type="password" name="password" class="form-control" placeholder="請輸入連線密碼" required>
+                        </div>
+                        <div class="form-group">
+                            <label>設備別名 (選填)</label>
+                            <input type="text" name="alias" class="form-control" placeholder="例如: 預備測試主機">
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Add More button -->
+                <button type="button" class="btn-add-row" onclick="addServerRow()">
+                    <i class="fa-solid fa-plus"></i> 新增下一台設備
+                </button>
+                
+                <!-- Submit -->
+                <button type="submit" class="btn-submit" style="width: 100%;">
+                    <i class="fa-solid fa-floppy-disk"></i> 儲存所有連線資訊
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- 2. Edit Server Modal -->
+    <div id="editServerModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fa-solid fa-pen-to-square" style="margin-right: 8px;"></i>編輯設備設定</h3>
+                <button class="modal-close" onclick="closeModal('editServerModal')">&times;</button>
+            </div>
+            
+            <form action="{% url 'dashboard:edit_server' %}" method="post">
+                {% csrf_token %}
+                <input type="hidden" id="edit_server_id" name="server_id">
+                
+                <div class="form-group">
+                    <label for="edit_server_ip">IP 位址 *</label>
+                    <input type="text" id="edit_server_ip" name="ip" class="form-control" required>
+                </div>
+                <div style="display: grid; grid-template-columns: 3fr 1fr; gap: 12px; margin-bottom: 0px;">
+                    <div class="form-group">
+                        <label for="edit_server_username">SSH 帳號 *</label>
+                        <input type="text" id="edit_server_username" name="username" class="form-control" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="edit_server_port">SSH 埠號</label>
+                        <input type="number" id="edit_server_port" name="port" class="form-control" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="edit_server_password">SSH 密碼 *</label>
+                    <input type="password" id="edit_server_password" name="password" class="form-control" required>
+                </div>
+                <div class="form-group">
+                    <label for="edit_server_alias">設備別名 (選填)</label>
+                    <input type="text" id="edit_server_alias" name="alias" class="form-control">
+                </div>
+                
+                <button type="submit" class="btn-submit" style="width: 100%; margin-top: 10px;">
+                    <i class="fa-solid fa-circle-check"></i> 儲存修改內容
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- 3. Fetch Log Modal -->
+    <div id="fetchLogModal" class="modal">
+        <div class="modal-content" style="position: relative; overflow: hidden;">
+            <!-- Loading overlay -->
+            <div id="fetchLoadingOverlay" class="loading-overlay">
+                <div class="spinner"></div>
+                <div style="font-weight: 600; color: var(--text-primary);">正在連線並抓取日誌...</div>
+                <div style="font-size: 11px; color: var(--text-secondary); text-align: center; padding: 0 20px;">
+                    將會連線至遠端主機，在背景執行 atop 快照日誌轉為 JSON 並下載，請稍候。
+                </div>
+            </div>
+            
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fa-solid fa-cloud-arrow-down" style="margin-right: 8px;"></i>抓取遠端 atop 記錄</h3>
+                <button class="modal-close" onclick="closeModal('fetchLogModal')">&times;</button>
+            </div>
+            <form action="{% url 'dashboard:fetch_server_log' %}" method="post" onsubmit="showFetchLoading();">
+                {% csrf_token %}
+                <input type="hidden" id="fetch_server_id" name="server_id">
+                <div style="font-size: 13px; margin-bottom: 16px;">
+                    連線主機: <strong id="fetchServerName" style="color: var(--secondary);"></strong>
+                </div>
+                <div class="form-group">
+                    <label for="fetch_date">選擇目標日期 *</label>
+                    <input type="date" id="fetch_date" name="date" class="form-control" value="{{ today }}" required>
+                </div>
+                <button type="submit" class="btn-submit" style="width: 100%; margin-top: 10px;">
+                    <i class="fa-solid fa-cloud-arrow-down"></i> 開始遠端抓取
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal trigger scripts -->
+    <script>
+        function openModal(modalId) {
+            const m = document.getElementById(modalId);
+            m.style.display = 'flex';
+            setTimeout(() => m.classList.add('show'), 10);
+        }
+        function closeModal(modalId) {
+            const m = document.getElementById(modalId);
+            m.classList.remove('show');
+            setTimeout(() => m.style.display = 'none', 250);
+        }
+        
+        function openAddServerModal() {
+            resetServerForm();
+            openModal('addServerModal');
+        }
+        
+        function openEditModal(id, ip, port, username, password, alias) {
+            document.getElementById('edit_server_id').value = id;
+            document.getElementById('edit_server_ip').value = ip;
+            document.getElementById('edit_server_username').value = username;
+            document.getElementById('edit_server_port').value = port;
+            document.getElementById('edit_server_password').value = password;
+            document.getElementById('edit_server_alias').value = alias;
+            
+            openModal('editServerModal');
+        }
+        
+        function openFetchModal(serverId, serverName) {
+            document.getElementById('fetch_server_id').value = serverId;
+            document.getElementById('fetchServerName').textContent = serverName;
+            
+            // Default date to today's local date
+            const todayStr = new Date().toISOString().split('T')[0];
+            document.getElementById('fetch_date').value = todayStr;
+            
+            openModal('fetchLogModal');
+        }
+        
+        function showFetchLoading() {
+            document.getElementById('fetchLoadingOverlay').style.display = 'flex';
+        }
+        
+        // Multi-server forms DOM Manipulation
+        function addServerRow() {
+            const container = document.getElementById('serverFormRows');
+            const rows = container.getElementsByClassName('server-form-card');
+            const nextIdx = rows.length + 1;
+            
+            const newCard = document.createElement('div');
+            newCard.className = 'server-form-card';
+            newCard.innerHTML = `
+                <div class="server-card-header" style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 12px;">
+                    <span class="card-num" style="font-weight: 600; font-size: 13px; color: var(--secondary);">設備 #${nextIdx}</span>
+                    <button type="button" class="btn-remove-row" style="background: transparent; border: none; color: var(--danger); cursor: pointer;" onclick="removeServerRow(this)" title="移除此設備">
+                        <i class="fa-regular fa-trash-can"></i>
+                    </button>
+                </div>
+                
+                <div class="form-group">
+                    <label>IP 位址 *</label>
+                    <input type="text" name="ip" class="form-control" placeholder="例如: 192.168.21.179" required>
+                </div>
+                <div style="display: grid; grid-template-columns: 3fr 1fr; gap: 12px; margin-bottom: 0px;">
+                    <div class="form-group">
+                        <label>SSH 帳號 *</label>
+                        <input type="text" name="username" class="form-control" placeholder="root" required>
+                    </div>
+                    <div class="form-group">
+                        <label>SSH 埠號</label>
+                        <input type="number" name="port" class="form-control" value="22" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>SSH 密碼 *</label>
+                    <input type="password" name="password" class="form-control" placeholder="請輸入連線密碼" required>
+                </div>
+                <div class="form-group">
+                    <label>設備別名 (選填)</label>
+                    <input type="text" name="alias" class="form-control" placeholder="例如: 預備測試主機">
+                </div>
+            `;
+            container.appendChild(newCard);
+            updateRemoveButtons();
+            
+            // Scroll to the bottom of the modal container
+            setTimeout(() => {
+                container.scrollTop = container.scrollHeight;
+            }, 50);
+        }
+        
+        function removeServerRow(button) {
+            const card = button.closest('.server-form-card');
+            card.remove();
+            updateRowNumbers();
+            updateRemoveButtons();
+        }
+        
+        function updateRowNumbers() {
+            const container = document.getElementById('serverFormRows');
+            const rows = container.getElementsByClassName('server-form-card');
+            for (let i = 0; i < rows.length; i++) {
+                const label = rows[i].querySelector('.card-num');
+                label.textContent = `設備 #${i + 1}`;
+            }
+        }
+        
+        function updateRemoveButtons() {
+            const container = document.getElementById('serverFormRows');
+            const rows = container.getElementsByClassName('server-form-card');
+            const deleteButtons = container.getElementsByClassName('btn-remove-row');
+            
+            for (let i = 0; i < deleteButtons.length; i++) {
+                deleteButtons[i].style.display = rows.length > 1 ? 'block' : 'none';
+            }
+        }
+        
+        function resetServerForm() {
+            const container = document.getElementById('serverFormRows');
+            const rows = Array.from(container.getElementsByClassName('server-form-card'));
+            
+            // Remove extra rows
+            for (let i = 1; i < rows.length; i++) {
+                rows[i].remove();
+            }
+            
+            // Clear inputs in first row
+            const firstCard = rows[0];
+            firstCard.querySelectorAll('input').forEach(input => {
+                if (input.name === 'port') input.value = '22';
+                else input.value = '';
+            });
+            
+            updateRowNumbers();
+            updateRemoveButtons();
+        }
+        
+        // Close modal when clicking outside content card
+        window.onclick = function(event) {
+            if (event.target.classList.contains('modal')) {
+                closeModal(event.target.id);
+            }
+        }
+    </script>
+
+</body>
+</html>
